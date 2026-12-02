@@ -1,0 +1,22 @@
+:root {
+  --bg: #0b0b0a;
+  --ink: #ece6d3;
+  --dim: #6f6b62;
+  --font: ui-sans-serif, -apple-system, Helvetica, Arial, sans-serif;
+}
+
+* { box-sizing: border-box; margin: 0; }
+
+html, body { height: 100%; background: var(--bg); color: var(--ink); font: 13px/1.4 var(--font); overflow: hidden; }
+
+canvas { display: block; width: 100vw; height: 100vh; }
+
+#status, #help { position: fixed; left: 16px; letter-spacing: 0.04em; }
+#status { top: 14px; }
+#help { bottom: 14px; color: var(--dim); }
+#status.error { color: #e0523a; }
+
+#center {
+  position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none;
+  font-size: 15px; letter-spacing: 0.12em; text-transform: uppercase;
+}
