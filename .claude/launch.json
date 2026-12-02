@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "lidar",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["bridge/server.py"],
+      "port": 8010
+    },
+    {
+      "name": "fake",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["bridge/server.py", "--fake", "--port", "8011"],
+      "port": 8011
+    }
+  ]
+}
