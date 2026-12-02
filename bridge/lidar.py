@@ -8,10 +8,13 @@ descriptor and then streams 5-byte measurement nodes:
   byte 2  angle_q6 bits 7..14            angle in degrees = angle_q6 / 64
   byte 3-4  distance_q2 (little endian)  distance in mm = distance_q2 / 4
 """
-import os, select, termios, time
+import os
+import select
+import termios
+import time
 
 BAUD = 460800
-STOP, RESET, SCAN, INFO, HEALTH = 0x25, 0x40, 0x20, 0x50, 0x52
+STOP, SCAN, INFO, HEALTH = 0x25, 0x20, 0x50, 0x52
 
 
 def parse_node(b):
@@ -29,25 +32,38 @@ class Lidar:
     def __init__(self, port):
         # Open serial port non-blocking without making it the controlling terminal, then configure raw 8N1 mode via termios.
         self.fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
-        a = termios.tcgetattr(self.fd)
-        a[0] = a[1] = a[3] = 0                                  # raw: no input/output/local processing
-        a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL     # 8-bit chars, enable receiver, ignore modem control lines
-        a[4] = a[5] = BAUD                                      # macOS accepts the plain number
-        a[6][termios.VMIN] = 0                                  # return immediately on read; _read() handles timeouts via select
-        a[6][termios.VTIME] = 0
-        termios.tcsetattr(self.fd, termios.TCSANOW, a)
+        try:
+            a = termios.tcgetattr(self.fd)
+            a[0] = a[1] = a[3] = 0                                  # raw: no input/output/local processing
+            a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL     # 8-bit chars, enable receiver, ignore modem control lines
+            a[4] = a[5] = BAUD                                      # macOS accepts the plain number
+            a[6][termios.VMIN] = 0                                  # return immediately on read; _read() handles timeouts via select
+            a[6][termios.VTIME] = 0
+            termios.tcsetattr(self.fd, termios.TCSANOW, a)
+        except (OSError, termios.error) as e:
+            os.close(self.fd)
+            raise OSError(f'failed to configure serial port: {e}') from e
         self.buf = b''
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
 
     def _send(self, cmd):
         # Every RPLIDAR command starts with the 0xA5 sync byte followed by the 1-byte command code.
         os.write(self.fd, bytes([0xA5, cmd]))
 
     def _read(self, n, timeout=1.0):
-        # Accumulate incoming bytes into self.buf until we have n bytes or the deadline passes.
-        end = time.time() + timeout
-        while len(self.buf) < n and time.time() < end:
+        # Accumulate incoming bytes into self.buf until we have n bytes or the monotonic deadline passes.
+        end = time.monotonic() + timeout
+        while len(self.buf) < n and time.monotonic() < end:
             if select.select([self.fd], [], [], 0.05)[0]:
-                self.buf += os.read(self.fd, 4096)
+                chunk = os.read(self.fd, 4096)
+                if not chunk:                                       # EOF means the USB serial device disconnected
+                    raise IOError('the lidar disconnected')
+                self.buf += chunk
         out, self.buf = self.buf[:n], self.buf[n:]
         return out
 
@@ -77,7 +93,7 @@ class Lidar:
         self._request(SCAN, 0)                                  # descriptor only, nodes follow
         rev = []
         while True:
-            node = self._read(5, timeout=3.0)          # the motor needs ~1-2 s to spin up
+            node = self._read(5, timeout=3.0)                   # the motor needs ~1-2 s to spin up
             if len(node) < 5:
                 raise IOError('the lidar stopped sending')
             p = parse_node(node)
@@ -94,6 +110,8 @@ class Lidar:
     def close(self):
         try:
             self._send(STOP)
+        except OSError:
+            pass                                                # device may already be unplugged
         finally:
             os.close(self.fd)
 
@@ -108,13 +126,11 @@ if __name__ == '__main__':                                      # quick hardware
     port = find_port()
     if not port:
         raise SystemExit('no lidar port found (/dev/cu.usbserial-*); use the USB-A cable')
-    lid = Lidar(port)
-    try:
+    with Lidar(port) as lid:
         print(port, lid.info(), 'health:', lid.health())
-        t = time.time()
-        for i, rev in zip(range(20), lid.scans()):
+        t = time.monotonic()
+        rev = []
+        for _, rev in zip(range(20), lid.scans()):
             pass
-        print(f'20 revolutions in {time.time() - t:.1f} s, last one: {len(rev)} points, '
+        print(f'20 revolutions in {time.monotonic() - t:.1f} s, last one: {len(rev)} points, '
               f'{min(d for _, d in rev):.0f}-{max(d for _, d in rev):.0f} mm')
-    finally:
-        lid.close()
