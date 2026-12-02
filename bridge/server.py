@@ -12,11 +12,14 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from lidar import Lidar, find_port
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'web')
+# Shared state between the single background reader thread and all connected browser clients.
+# Clients wait on `changed` until `seq` increases, so every open tab receives each scan immediately.
 latest = {'seq': 0, 'msg': None}          # newest revolution (or error), shared with every client
 changed = threading.Condition()
 
 
 def publish(msg):
+    # Store the newest payload and wake up all waiting SSE client threads.
     with changed:
         latest['seq'] += 1
         latest['msg'] = msg
@@ -36,6 +39,7 @@ def read_lidar(port):
             try:
                 info = lid.info()
                 for rev in lid.scans():
+                    # Send angles and distances as two compact parallel arrays to keep the 10 Hz JSON small.
                     publish({'a': [round(a, 2) for a, _ in rev], 'd': [round(d) for _, d in rev],
                              'port': p, 'fw': info['firmware']})
             finally:
@@ -50,6 +54,7 @@ def read_fake():
     t0 = time.time()
     while True:
         t = time.time()
+        # Lissajous figure-eight path in wall coordinates (mm): x in [-700, 700], y in [700, 1500].
         fx, fy = 700 * math.sin(t * 0.7), 1100 + 400 * math.sin(t * 1.4)
         touching = t - t0 > 4 and math.sin(t * 0.35) > -0.3  # not while the page learns the empty wall; lifts off now and then
         a, d = [], []
@@ -57,17 +62,19 @@ def read_fake():
             ang = i * 0.9
             th = math.radians(ang)
             s, c = math.sin(th), math.cos(th)
+            # Ray-cast from the lidar (0, 0) to the rectangular room boundary; pick the closest surface hit.
             r = min([v for v in (2200 / c if c > 0.01 else 0,     # floor
                                  1500 / s if s > 0.01 else 0,     # right side wall
                                  -1500 / s if s < -0.01 else 0,   # left side wall
                                  2400 / -c if c < -0.01 else 0)   # ceiling
                      if v > 0] or [12000])
-            if touching:                                          # a hand, as an 80 mm disc in the scan plane
-                t_hit = fx * s + fy * c                           # along this ray, nearest to the hand's centre
+            if touching:                                          # a hand, as an 80 mm disc (radius 40 mm) in the scan plane
+                t_hit = fx * s + fy * c                           # dot product: distance along this ray to the hand's centre
+                # Check if the ray passes within 40 mm of the hand's centre and hits it before the wall.
                 if 0 < t_hit < r and (fx - t_hit * s) ** 2 + (fy - t_hit * c) ** 2 < 40 ** 2:
-                    r = t_hit - 30
+                    r = t_hit - 30                                # front edge of the hand is slightly closer than its centre
             a.append(ang)
-            d.append(round(r + (hash((i, int(t * 10))) % 9 - 4)))  # a few mm of noise
+            d.append(round(r + (hash((i, int(t * 10))) % 9 - 4)))  # deterministic +/-4 mm sensor jitter
         publish({'a': a, 'd': d, 'port': 'fake', 'fw': '-'})
         time.sleep(0.1)
 
@@ -81,6 +88,7 @@ class Handler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def do_GET(self):
+        # Serve static files from web/ normally; only /scan is handled as a live SSE stream.
         if self.path != '/scan':
             return super().do_GET()
         self.send_response(200)
@@ -89,9 +97,11 @@ class Handler(SimpleHTTPRequestHandler):
         seen = 0
         try:
             while True:
+                # Sleep until a newer scan arrives (or 5 s timeout to re-send/keep the connection alive).
                 with changed:
                     changed.wait_for(lambda: latest['seq'] != seen, timeout=5)
                     seen, msg = latest['seq'], latest['msg']
+                # SSE wire format: each event is "data: <json>\n\n".
                 self.wfile.write(f'data: {json.dumps(msg, separators=(",", ":"))}\n\n'.encode())
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
@@ -104,6 +114,8 @@ if __name__ == '__main__':
     ap.add_argument('--device', help='serial port, e.g. /dev/cu.usbserial-110 (default: auto)')
     ap.add_argument('--fake', action='store_true', help='simulated lidar, no hardware')
     args = ap.parse_args()
+    # Daemon thread stops automatically when the main HTTP server exits (e.g. Ctrl+C).
     threading.Thread(target=read_fake if args.fake else partial(read_lidar, args.device), daemon=True).start()
     print(f'http://localhost:{args.port}' + ('  (fake lidar)' if args.fake else ''))
+    # ThreadingHTTPServer spawns a thread per request so long-lived /scan streams don't block other requests.
     ThreadingHTTPServer(('', args.port), partial(Handler, directory=WEB)).serve_forever()
