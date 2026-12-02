@@ -2,6 +2,11 @@
   --bg: #0b0b0a;
   --ink: #ece6d3;
   --dim: #6f6b62;
+  --touch: #e0523a;
+  --surface: rgba(20, 19, 17, 0.84);
+  --surface-hover: rgba(236, 230, 211, 0.1);
+  --border: rgba(236, 230, 211, 0.14);
+  --border-strong: rgba(236, 230, 211, 0.3);
   --font: ui-sans-serif, -apple-system, Helvetica, Arial, sans-serif;
 }
 
@@ -11,12 +16,153 @@ html, body { height: 100%; background: var(--bg); color: var(--ink); font: 13px/
 
 canvas { display: block; width: 100vw; height: 100vh; }
 
-#status, #help { position: fixed; left: 16px; letter-spacing: 0.04em; }
-#status { top: 14px; }
-#help { bottom: 14px; color: var(--dim); }
-#status.error { color: #e0523a; }
+#status { position: fixed; top: 14px; left: 16px; letter-spacing: 0.04em; }
+#status.error { color: var(--touch); }
 
 #center {
   position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none;
   font-size: 15px; letter-spacing: 0.12em; text-transform: uppercase;
+}
+
+/* Bottom HUD container: click-through except for the toolbar and toggle button */
+#hud {
+  position: fixed; left: 16px; right: 16px; bottom: 16px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  pointer-events: none;
+}
+
+#toolbar, #toggle-ui {
+  pointer-events: auto;
+  background: var(--surface);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+#toolbar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px;
+  padding: 5px;
+  max-width: calc(100vw - 130px);
+}
+
+#toolbar[hidden] { display: none; }
+
+#toolbar [role="group"] {
+  display: flex; align-items: center; gap: 2px;
+}
+
+/* Border-based separator stays visible in forced-colors mode */
+#toolbar [role="separator"] {
+  align-self: stretch;
+  margin: 5px 4px;
+  border-inline-start: 1px solid var(--border);
+}
+
+#toolbar button, #toggle-ui {
+  appearance: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-inline-size: 32px; min-block-size: 32px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font: 12px/1 var(--font);
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  user-select: none;
+}
+
+#toolbar button:has(> svg:only-child) { padding: 0; }
+
+#toggle-ui {
+  padding: 0 12px;
+  color: var(--dim);
+  margin-inline-start: auto;
+}
+
+#toggle-ui[aria-expanded="false"] {
+  opacity: 0.65;
+}
+
+#toolbar svg, #toggle-ui svg {
+  width: 15px; height: 15px; flex-shrink: 0;
+}
+
+#toolbar kbd, #toggle-ui kbd {
+  font: 10px/1 var(--font);
+  color: var(--dim);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 2px 4px;
+}
+
+.readout {
+  min-inline-size: 36px;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+  padding: 0 2px;
+  user-select: none;
+}
+
+/* Toggled state driven directly by aria-pressed so visual and accessible state stay in sync */
+#toolbar button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--bg);
+  border-color: var(--ink);
+}
+
+#toolbar button[aria-pressed="true"] kbd {
+  color: var(--bg);
+  border-color: rgba(11, 11, 10, 0.3);
+}
+
+/* Highlight Learn button subtly while the detector is actively learning the empty wall */
+#toolbar button[data-learning="true"] {
+  border-color: var(--touch);
+  color: var(--touch);
+}
+
+#toolbar button:focus-visible, #toggle-ui:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  #toolbar button:hover:not([aria-pressed="true"]), #toggle-ui:hover {
+    background: var(--surface-hover);
+    border-color: var(--border);
+    color: var(--ink);
+    opacity: 1;
+  }
+  #toolbar button[aria-pressed="true"]:hover {
+    opacity: 0.9;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #toolbar button, #toggle-ui {
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease;
+  }
+}
+
+@media (pointer: coarse) {
+  #toolbar button, #toggle-ui {
+    min-inline-size: 40px; min-block-size: 40px;
+  }
+}
+
+@media (forced-colors: active) {
+  #toolbar button[aria-pressed="true"] {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  #toolbar button:focus-visible, #toggle-ui:focus-visible {
+    outline-color: Highlight;
+  }
 }

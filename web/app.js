@@ -1,7 +1,7 @@
 import { createDetector } from './touch.js';
 
 // ─── View settings (kept per browser; works without storage) ──────────────────
-const view = { rotate: 0, mirror: false, width: 3000 };   // width: mm of wall across the screen
+const view = { rotate: 0, mirror: false, width: 3000, hideControls: false };   // width: mm of wall across the screen
 // Wrapped in try/catch so the page still works when localStorage is blocked or corrupted.
 try { Object.assign(view, JSON.parse(localStorage.getItem('touchLidarView'))); } catch {}
 const save = () => { try { localStorage.setItem('touchLidarView', JSON.stringify(view)); } catch {} };
@@ -9,11 +9,67 @@ const save = () => { try { localStorage.setItem('touchLidarView', JSON.stringify
 const det = createDetector();
 const cv = document.getElementById('view'), g = cv.getContext('2d');
 const $status = document.getElementById('status'), $center = document.getElementById('center');
+const $toolbar = document.getElementById('toolbar'), $toggleUi = document.getElementById('toggle-ui');
+const $rotVal = document.getElementById('rot-val');
+const $mirrorBtn = $toolbar.querySelector('[data-act="mirror"]');
+const $learnBtn = $toolbar.querySelector('[data-act="learn"]');
 // Read theme colours from CSS variables in style.css so canvas drawing matches the page.
 const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-const INK = css('--ink'), DIM = css('--dim'), TOUCH = '#e0523a';
+const INK = css('--ink'), DIM = css('--dim'), TOUCH = css('--touch') || '#e0523a';
 
 let frame = null, trail = [], revs = [], source = '';
+
+// ─── Actions & UI sync ───────────────────────────────────────────────────────
+function syncUI() {
+  $rotVal.textContent = `${view.rotate}°`;
+  $mirrorBtn.setAttribute('aria-pressed', String(view.mirror));
+  $toolbar.hidden = view.hideControls;
+  $toggleUi.setAttribute('aria-expanded', String(!view.hideControls));
+  $toggleUi.querySelector('span').textContent = view.hideControls ? 'Controls' : 'Hide';
+}
+
+function act(name, shift = false) {
+  if (name === 'learn') { det.learn(); return; }
+  if (name === 'toggle-ui') { view.hideControls = !view.hideControls; syncUI(); save(); return; }
+  // + 360 before % 360 keeps the angle positive when rotating counter-clockwise past 0°.
+  if (name === 'rot-left') view.rotate = (view.rotate - (shift ? 10 : 1) + 360) % 360;
+  else if (name === 'rot-right') view.rotate = (view.rotate + (shift ? 10 : 1)) % 360;
+  else if (name === 'mirror') view.mirror = !view.mirror;
+  else if (name === 'zoom-in') view.width = Math.max(500, view.width / 1.25);
+  else if (name === 'zoom-out') view.width = Math.min(12000, view.width * 1.25);
+  else return;
+  det.learn();   // the scene moved on screen: relearn it
+  syncUI();
+  save();
+}
+
+$toolbar.addEventListener('click', e => {
+  const btn = e.target.closest('button[data-act]');
+  if (btn) act(btn.dataset.act, e.shiftKey);
+});
+$toggleUi.addEventListener('click', () => act('toggle-ui'));
+
+// Roving-tabindex fallback for browsers that do not yet support native focusgroup.
+if (!('focusGroup' in HTMLElement.prototype)) {
+  const items = [...$toolbar.querySelectorAll('button')];
+  items.forEach((b, i) => (b.tabIndex = i ? -1 : 0));
+  $toolbar.addEventListener('focusin', ({ target }) => {
+    if (items.includes(target)) items.forEach(b => (b.tabIndex = b === target ? 0 : -1));
+  });
+  $toolbar.addEventListener('keydown', e => {
+    const idx = items.indexOf(document.activeElement);
+    if (idx < 0) return;
+    const rtl = getComputedStyle($toolbar).direction === 'rtl';
+    let next = -1;
+    if (e.key === 'ArrowRight') next = (idx + (rtl ? -1 : 1) + items.length) % items.length;
+    else if (e.key === 'ArrowLeft') next = (idx + (rtl ? 1 : -1) + items.length) % items.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = items.length - 1;
+    if (next >= 0) { e.preventDefault(); items[next].focus(); }
+  });
+}
+
+syncUI();
 
 // ─── Lidar stream ────────────────────────────────────────────────────────────
 // EventSource opens a persistent Server-Sent Events stream to bridge/server.py and auto-reconnects on drop.
@@ -33,15 +89,15 @@ es.onerror = () => { frame = null; $center.textContent = ''; $status.textContent
 // ─── Keys ────────────────────────────────────────────────────────────────────
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
-  if (k === 'b') det.learn();
-  // + 360 before % 360 keeps the angle positive when rotating counter-clockwise past 0°.
-  else if (k === 'arrowleft' || k === 'arrowright') view.rotate = (view.rotate + (k === 'arrowleft' ? -1 : 1) * (e.shiftKey ? 10 : 1) + 360) % 360;
-  else if (k === 'm') view.mirror = !view.mirror;
-  else if (k === '+' || k === '=') view.width = Math.max(500, view.width / 1.25);
-  else if (k === '-') view.width = Math.min(12000, view.width * 1.25);
-  else return;
-  if (k !== 'b') det.learn();   // the scene moved on screen: relearn it
-  save();
+  // Let ArrowLeft/ArrowRight move between toolbar buttons when focus is inside the toolbar.
+  if ((k === 'arrowleft' || k === 'arrowright') && e.target.closest('#toolbar')) return;
+  if (k === 'b') act('learn');
+  else if (k === 'h') act('toggle-ui');
+  else if (k === 'arrowleft') act('rot-left', e.shiftKey);
+  else if (k === 'arrowright') act('rot-right', e.shiftKey);
+  else if (k === 'm') act('mirror');
+  else if (k === '+' || k === '=') act('zoom-in');
+  else if (k === '-') act('zoom-out');
 });
 
 // ─── Drawing ─────────────────────────────────────────────────────────────────
@@ -70,6 +126,8 @@ function draw() {
   for (let x = ox % step; x < W; x += step) { g.beginPath(); g.moveTo(x, oy); g.lineTo(x, H); g.stroke(); }
   for (let y = oy; y < H; y += step) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
   g.fillStyle = INK; g.fillRect(ox - 6, oy - 6, 12, 12);
+
+  $learnBtn.dataset.learning = String(det.learning);
 
   if (!frame) return;
   const now = performance.now();
