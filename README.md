@@ -49,6 +49,25 @@ You can use the on-screen toolbar at the bottom of the page, or the keyboard sho
 
 The page remembers rotate, mirror, zoom and control visibility in this browser.
 
+## How the code works (in plain words)
+
+The whole project is just four small steps working in a chain:
+
+1. **Read the laser (`bridge/lidar.py`)**
+   The lidar spins around 10 times per second and measures distance in every direction. Each measurement just says: *"at this angle, the laser hit something X millimetres away."* This file reads those numbers over the USB cable and collects one full spin at a time.
+
+2. **Pass the numbers to the browser (`bridge/server.py`)**
+   A normal web page cannot read a USB cable directly. So this small Python server opens the web page for you and keeps sending each new spin of measurements to the browser as soon as it comes in. (When you run `--fake`, it sends a pretend wall and moving hand instead.)
+
+3. **Find where the hand is (`web/touch.js`)**
+   This file turns raw distances into touches in three simple steps:
+   - **Learn the empty wall:** For the first ~2 seconds, it remembers how far away the empty floor and side walls are in every direction.
+   - **Spot what's new:** After learning, if a laser dot suddenly hits something noticeably closer than the remembered wall, something new is blocking the laser — like a hand.
+   - **Group nearby dots:** A hand blocks several dots right next to each other. Dots that are close together get grouped into one touch, and their middle point is the touch's position on the wall. One lone dot by itself is ignored as noise.
+
+4. **Draw it on screen (`web/app.js`, `web/index.html`, `web/style.css`)**
+   Draws the wall from the front with a 50 cm grid: dim grey dots for the empty room, bright ivory dots for anything new, and a red circle with a fading trail and centimetres label for each touch. It also wires up the on-screen buttons and keyboard shortcuts (rotate, mirror, zoom, relearn, hide controls).
+
 ## Why Python & how the bridge works
 
 ```
