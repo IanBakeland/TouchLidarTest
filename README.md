@@ -1,128 +1,216 @@
 # Touch Lidar Test
 
-A small test of touch on a wall with one 2D lidar. A Slamtec RPLIDAR C1 hangs at the top of the wall and scans a thin plane just in front of it. Put a hand on the wall and the page shows where, in centimetres.
+A lightweight test bench that turns a wall into an interactive touch surface using one **Slamtec RPLIDAR C1** mounted at the top of the wall. Put a hand on the wall and the browser page shows where you touched, in centimetres, with a live raw scan view and a fading trail.
 
-No pip, no npm, no build step: Python 3 (standard library) reads the lidar, and a plain web page draws it.
+No `pip`, no `npm`, no build step: Python 3 (standard library only) reads the lidar over USB, and a plain HTML/CSS/JS web page detects and draws touches.
 
-![how it hangs](docs/mounting.svg)
+![How the lidar hangs on the wall](docs/mounting.svg)
 
-## Hardware
+---
 
-- Slamtec RPLIDAR C1 (Waveshare kit) with its little USB–UART board (Silicon Labs CP2102N)
-- **Use the USB-A to USB-C cable** that comes with it, through a USB-A port or adapter. A USB-C to USB-C cable gives the board no power on a Mac: no light, no device.
-- macOS has the CP210x driver built in. The lidar shows up as `/dev/cu.usbserial-*`.
+## 1. Project overview
 
-Check it:
+- **What it is:** An interactive hardware prototype and diagnostic viewer for 2D lidar wall touch detection.
+- **What problem it solves:** Testing whether a single affordable 2D lidar mounted at the top of a wall is fast, steady, and accurate enough to track hand touches across a large surface — without cameras, IR frames, or complex calibration.
+- **Purpose:** Gives immediate visual feedback on raw sensor points, learned wall geometry, detected touch clusters, frame rate (Hz), and alignment controls so hardware placement and detection tuning can be evaluated live.
 
-```sh
-python3 bridge/lidar.py
-```
+---
 
-That prints the port, model, firmware and health, then times 20 revolutions (about 10 per second).
+## 2. Technology stack
 
-## Mounting
+| Layer | Technology | Why it is used |
+|---|---|---|
+| **Hardware** | Slamtec RPLIDAR C1 (Waveshare kit, CP2102N USB–UART) | 360° 2D laser scanner (~10 Hz, ~500 pts/rev, 0.05–12 m range). |
+| **Bridge** | Python 3 standard library (`termios`, `select`, `http.server`, `threading`) | Browsers cannot reliably open `/dev/cu.usbserial-*` directly; Python's stdlib handles raw serial I/O and HTTP streaming with zero external packages. |
+| **Streaming** | Server-Sent Events (`text/event-stream` + browser `EventSource`) | Lightweight one-way push from Python to the browser with built-in automatic reconnect. |
+| **Frontend** | Plain HTML5, CSS3, native ES modules, 2D Canvas | Zero build tooling, instant startup, crisp HiDPI rendering, and easy live tweaking. |
+| **Testing** | Python 3 + Node.js (`node:assert/strict`) | Runs protocol and touch-detection tests directly with no test-runner dependencies. |
 
-1. Fix the lidar at the top centre of the wall, **base flat against the wall, top facing the room**. Its scan plane then runs a few centimetres in front of the wall, parallel to it.
-2. Turn it so the triangle on top points down, to the floor.
-3. Keep the area in front of the wall empty while the page starts: it learns the empty wall for about 2 s.
+---
 
-## Run
+## 3. Architecture overview
 
-```sh
-python3 bridge/server.py          # real lidar
-python3 bridge/server.py --fake   # no hardware: a simulated hand on a simulated wall
-```
+### How the code works (in plain words)
 
-Open http://localhost:8010 (`--port` to change it). If the lidar is unplugged, the page says so, and it carries on once you plug it back in.
-
-## Controls
-
-You can use the on-screen toolbar at the bottom of the page, or the keyboard shortcuts:
-
-| Key | Action |
-|---|---|
-| B | learn the empty wall again (keep hands away) |
-| ← → | rotate the scan (Shift: 10°), when the triangle doesn't point exactly down |
-| M | mirror left/right, when the lidar is mounted the other way round |
-| + − | zoom |
-| H | hide or show the on-screen controls |
-
-The page remembers rotate, mirror, zoom and control visibility in this browser.
-
-## How the code works (in plain words)
-
-The whole project is just four small steps working in a chain:
+The whole project is four small steps working in a chain:
 
 1. **Read the laser (`bridge/lidar.py`)**
-   The lidar spins around 10 times per second and measures distance in every direction. Each measurement just says: *"at this angle, the laser hit something X millimetres away."* This file reads those numbers over the USB cable and collects one full spin at a time.
+   The lidar spins around 10 times per second and measures distance in every direction. Each measurement simply says: *"at this angle, the laser hit something X millimetres away."* This file reads those numbers over the USB cable and bundles one full spin into a list.
 
 2. **Pass the numbers to the browser (`bridge/server.py`)**
-   A normal web page cannot read a USB cable directly. So this small Python server opens the web page for you and keeps sending each new spin of measurements to the browser as soon as it comes in. (When you run `--fake`, it sends a pretend wall and moving hand instead.)
+   A normal web page cannot read a USB cable directly. This small Python server serves the web page and pushes each new spin of measurements to the browser as soon as it arrives. (With `--fake`, it generates a simulated wall and moving hand instead.)
 
 3. **Find where the hand is (`web/touch.js`)**
-   This file turns raw distances into touches in three simple steps:
-   - **Learn the empty wall:** For the first ~2 seconds, it remembers how far away the empty floor and side walls are in every direction.
-   - **Spot what's new:** After learning, if a laser dot suddenly hits something noticeably closer than the remembered wall, something new is blocking the laser — like a hand.
-   - **Group nearby dots:** A hand blocks several dots right next to each other. Dots that are close together get grouped into one touch, and their middle point is the touch's position on the wall. One lone dot by itself is ignored as noise.
+   Turns raw distances into touches in three simple steps:
+   - **Learn the empty wall:** For the first ~2 seconds, remember how far away the empty floor and side walls are in every 1° direction.
+   - **Spot what's new:** If a laser dot appears at least 60 mm closer than the remembered wall (and below the lidar), something new is in the scan plane — like a hand.
+   - **Group nearby dots:** A hand blocks several adjacent laser dots. Dots within 60 mm of each other are grouped into one touch, and their centre becomes the touch's `(x, y)` position. Single stray dots are ignored as noise.
 
-4. **Draw it on screen (`web/app.js`, `web/index.html`, `web/style.css`)**
-   Draws the wall from the front with a 50 cm grid: dim grey dots for the empty room, bright ivory dots for anything new, and a red circle with a fading trail and centimetres label for each touch. It also wires up the on-screen buttons and keyboard shortcuts (rotate, mirror, zoom, relearn, hide controls).
+4. **Draw and control it (`web/app.js`, `web/render.js`, `web/controls.js`)**
+   Draws the wall from the front with a 50 cm grid: dim grey dots for the empty room, bright ivory dots for anything new, and a red ring with a fading trail and centimetre label for each touch. Also handles the collapsible on-screen toolbar and keyboard shortcuts.
 
-## Why Python & how the bridge works
+### Data flow
 
 ```
 RPLIDAR C1 (USB serial, 460800 baud)
-  → bridge/lidar.py   reads 5-byte packets, groups them into 360° revolutions
-  → bridge/server.py  serves web/ and streams each revolution on /scan (SSE)
-  → web/app.js        receives the stream, runs web/touch.js, draws the canvas
+  → bridge/lidar.py     reads 5-byte packets, groups them into 360° revolutions
+  → bridge/server.py    serves web/ and broadcasts each revolution on /scan (SSE)
+  → web/app.js          connects EventSource, manages settings & render loop
+      ├── web/touch.js     learns background, filters foreground, clusters touches
+      ├── web/render.js    draws grid, points, fading trail, and touch rings on canvas
+      └── web/controls.js  handles HUD toolbar buttons, keyboard shortcuts, and ARIA state
 ```
 
-### Why Python?
+### How the Python bridge works under the hood
 
-- **Browsers cannot directly open `/dev/cu.usbserial-*` reliably** across macOS/Safari/Firefox without extra permissions or browser-specific APIs.
-- **Zero dependencies:** Python 3's standard library already includes `termios` (serial port configuration) and `http.server` (web server + streaming), so nothing needs to be installed with `pip` or `npm`.
-- **Thin bridge only:** Python does no touch detection or geometry. It just forwards raw `(angle, distance)` scans to the browser, where `web/touch.js` does all the detection so you can rotate, mirror and relearn live.
+- **`bridge/lidar.py`:** `find_port()` locates `/dev/cu.usbserial-*` (macOS) or `/dev/ttyUSB*` (Linux). `Lidar` configures raw 8N1 serial at **460800 baud** via `termios`, sends Slamtec's standard scan command (`A5 20`), verifies the 7-byte `A5 5A` header, and parses incoming 5-byte nodes in `parse_node()`. If bytes slip out of sync, `scans()` slides forward 1 byte until valid check bits align again. Disconnects (EOF) are detected immediately without CPU spin.
+- **`bridge/server.py`:** Runs `read_lidar()` (or `read_fake()` with `--fake`) on a background daemon thread. Every new revolution is pre-encoded once as an SSE payload (`data: {"a":[...],"d":[...]}\n\n`) in `publish()` and broadcast via `threading.Condition` to all connected browser tabs. If the lidar is unplugged, it publishes an error message and retries every 2 seconds so replugging recovers automatically.
 
-### `bridge/lidar.py` — talking to the lidar
+---
 
-1. `find_port()` looks in `/dev` for the lidar's USB–UART adapter (`cu.usbserial*` / `cu.SLAB_USBtoUART*` on macOS, `ttyUSB*` on Linux).
-2. `Lidar` opens the serial port in raw binary mode at **460800 baud** using `termios` (the same job `pyserial` normally does).
-3. To start scanning, it sends Slamtec's standard scan command (`A5 20`). The lidar responds with a 7-byte header (`A5 5A …`) and then streams **5-byte measurement nodes** continuously.
-4. `parse_node()` validates each node's check bits and unpacks the angle (degrees) and distance (mm). If the byte stream is out of sync, `scans()` slides forward 1 byte until valid packets line up again.
-5. Whenever the lidar's start-of-revolution bit flips, `scans()` yields the completed 360° list of `(angle, mm)` points (~400–500 points, ~10 times per second), dropping `0 mm` (no reflection) readings.
-
-### `bridge/server.py` — streaming to the browser
-
-1. A background thread runs `read_lidar()` (or `read_fake()` with `--fake`) in an infinite loop. If the lidar is missing or unplugged, it publishes an error message and retries every 2 seconds so replugging recovers automatically.
-2. Each new revolution is stored in `latest` and broadcast via a `threading.Condition` (`publish()`), waking up all connected browser tabs at once.
-3. The HTTP server serves the static files in `web/` and turns `/scan` into a **Server-Sent Events (SSE)** stream (`Content-Type: text/event-stream`). Each revolution is sent as one compact JSON line (`data: {"a":[...],"d":[...]}\n\n`), which `web/app.js` consumes with `new EventSource('/scan')`.
-
-### Why `--fake` exists
-
-Running `python3 bridge/server.py --fake` replaces `read_lidar()` with `read_fake()` so you can develop and test without having the lidar plugged in or mounted on a wall:
-
-- **No hardware setup needed:** You can work on the web UI, controls, and touch detection from any desk without mounting the sensor or waving your hand in front of a wall.
-- **Tests the exact same pipeline:** `read_fake()` streams the same `{"a": [...], "d": [...]}` JSON over `/scan` at 10 Hz as the real lidar, so `web/app.js` and `web/touch.js` behave identically.
-- **Repeatable, realistic test scene:** It simulates a 3 m wide wall, a floor 2.2 m below, a few mm of sensor jitter, a 4-second empty start (so the page can learn the empty wall), and an 80 mm "hand" tracing a figure eight that occasionally lifts off — ideal for checking learning, clustering, trails, rotation, mirroring, and zoom.
-
-## Files
+## 4. Project structure
 
 ```
-bridge/lidar.py      RPLIDAR C1 protocol over USB serial (stdlib termios)
-bridge/server.py     serves web/, streams every revolution as Server-Sent Events on /scan; --fake
-web/index.html       page
-web/app.js           stream, keys, drawing
-web/touch.js         touch detection: learn the empty wall, find what's new, group it into touches
-web/style.css        styles
-tests/               python3 tests/test_lidar.py · node tests/touch.test.mjs
-docs/mounting.svg    mounting sketch
-DESIGN.md            how it works and why
-AGENTS.md            instructions for coding agents
+TouchLidarTest/
+├── bridge/
+│   ├── lidar.py          RPLIDAR C1 USB serial protocol (Python stdlib termios)
+│   └── server.py         HTTP static server + /scan SSE stream + --fake simulator
+├── web/
+│   ├── index.html        Semantic page markup (canvas, status bar, HUD toolbar)
+│   ├── style.css         Dark instrument theme (:root colour tokens, responsive & a11y rules)
+│   ├── app.js            App entry point: localStorage state, EventSource, on-demand draw loop
+│   ├── touch.js          Pure touch detection math (no DOM; runs in browser and Node)
+│   ├── render.js         HiDPI 2D canvas renderer (grid, points, trails, touch rings)
+│   └── controls.js       HUD toolbar events, keyboard shortcuts, roving-tabindex fallback
+├── tests/
+│   ├── test_lidar.py     Unit tests for 5-byte lidar packet decoding
+│   └── touch.test.mjs    Unit tests for geometry, background learning, and clustering
+├── docs/
+│   └── mounting.svg      Wall mounting diagram
+├── AGENTS.md             Instructions and constraints for AI coding agents
+├── DESIGN.md             Design system, visual tokens, and engineering decisions
+└── README.md             This file
 ```
 
-## Tests
+---
+
+## 5. Installation
+
+### Prerequisites
+
+- **Python 3.9+** (pre-installed on macOS/Linux)
+- **A modern web browser** (Chrome, Safari, Firefox, or Edge)
+- **Node.js 18+** (optional — only needed to run `tests/touch.test.mjs`)
+- **macOS driver:** The Silicon Labs CP210x driver is built into macOS; the lidar appears as `/dev/cu.usbserial-*`.
+
+### Dependencies & setup
+
+There are **no dependencies to install** and **no environment variables** to configure. Clone the repository and run it directly.
+
+### Hardware mounting
+
+1. Connect the RPLIDAR C1 using the **USB-A to USB-C cable** that comes with it (through a USB-A port or adapter). **Important:** A USB-C to USB-C cable gives the board no power on a Mac (no LED, no `/dev` device).
+2. Mount the lidar at the top centre of the wall, **base flat against the wall, top facing the room**, with the triangle on top pointing straight down to the floor.
+3. Verify the hardware connection:
+   ```sh
+   python3 bridge/lidar.py
+   ```
+   This prints the serial port, model, firmware, health, and times 20 revolutions (~10 Hz).
+
+---
+
+## 6. Running the project
+
+### With a real lidar
+
+```sh
+python3 bridge/server.py
+```
+
+### Without hardware (`--fake` mode)
+
+```sh
+python3 bridge/server.py --fake
+```
+
+Open **http://localhost:8010** in your browser. Keep the wall clear for ~2 seconds on startup while the page learns the empty room.
+
+Optional CLI flags:
+- `--port 8011` — use a different HTTP port (default: `8010`)
+- `--device /dev/cu.usbserial-110` — specify the serial port manually instead of auto-detecting
+
+### Controls
+
+Use the collapsible toolbar at the bottom of the screen, or keyboard shortcuts:
+
+| Key | Button | Action |
+|---|---|---|
+| `B` | **Learn** | Re-learn the empty wall (keep hands away for ~2 s) |
+| `←` `→` | **↺ / ↻** | Rotate the scan by 1° (hold `Shift` for 10°) |
+| `M` | **Mirror** | Mirror left/right when mounted the other way round |
+| `+` `−` | **+ / −** | Zoom in or out (500 mm – 12 000 mm wall width) |
+| `H` | **Hide / Controls** | Hide or show the on-screen toolbar |
+
+Rotate, mirror, zoom, and toolbar visibility are saved per browser in `localStorage`.
+
+---
+
+## 7. Build and deployment
+
+There is **no build step**. The project runs directly from source on any macOS or Linux machine (including an exhibition PC):
+
+1. Copy or `git clone` the repository onto the target machine.
+2. Start the bridge with `python3 bridge/server.py` (or `--port <n>`).
+3. Open `http://localhost:8010` in a full-screen browser window and press `H` to hide the controls for exhibition viewing.
+
+---
+
+## 8. Technical decisions
+
+- **Why Python for the bridge?** Web browsers cannot reliably open USB serial ports across macOS/Safari/Firefox without extra permissions or non-standard APIs. Python 3's standard library already provides `termios` (serial config) and `http.server` (HTTP + SSE), avoiding `pip` and `npm` completely.
+- **Why Server-Sent Events (SSE) instead of WebSockets?** Data flows one way (lidar → browser). SSE works over plain HTTP in ~15 lines of stdlib Python with built-in browser auto-reconnect, whereas WebSockets would require either a third-party library or a custom framing implementation.
+- **Why touch detection in JavaScript instead of Python?** Keeps the Python bridge a simple pipe, allows instant live adjustments (rotate, mirror, zoom) in the browser without re-learning the background, and lets `web/touch.js` be unit-tested in Node with zero DOM.
+- **Why nearest-per-bin background learning instead of averaging?** Sensor noise can only pull the learned background slightly closer to the lidar, which prevents false-positive touches at the wall boundary.
+- **Why `--fake` exists:** Mounting a lidar on a wall every time you tweak UI or detection code is slow. `read_fake()` precomputes a 3 m × 2.2 m simulated room and streams a moving 80 mm "hand" in a figure eight (with 4 s empty startup and ±4 mm jitter) over the exact same `/scan` JSON stream at 10 Hz, so the frontend runs identically without hardware.
+- **Known physical limits:** Thin fingers at >2 m can fall between 0.72° rays (flat hands are reliable with `minPoints: 2`); two hands aligned on the same ray from the lidar cause occlusion; hovering a few cm off the wall counts as a touch; moving the physical lidar requires pressing `B` to re-learn.
+
+---
+
+## 9. Testing
+
+Run the unit test suites:
 
 ```sh
 python3 tests/test_lidar.py
 node tests/touch.test.mjs
 ```
+
+Syntax-check all modules:
+
+```sh
+python3 -m py_compile bridge/lidar.py bridge/server.py
+node --check web/touch.js web/render.js web/controls.js web/app.js
+```
+
+**What is tested:**
+- `tests/test_lidar.py`: 5-byte packet bit-unpacking (start flag, quality, angle, distance), `0 mm` readings, and rejection of corrupted check bits / invalid `S` & `!S` flags.
+- `tests/touch.test.mjs`: polar-to-wall coordinate conversion, mirroring, background learning over multiple revolutions, hand detection, angle-wrapping edge cases (`-0.5°`, `360°`), and single-link clustering (including bridging groups and noise rejection).
+
+**Limitations:** Automated tests do not cover physical USB serial I/O on live RPLIDAR hardware (verified manually via `python3 bridge/lidar.py` and unplug/replug checks) or visual canvas rendering.
+
+---
+
+## 10. Development notes
+
+- **On-demand rendering:** `web/app.js` only runs `requestAnimationFrame` when a new scan arrives, the window resizes, a view control changes, or touch trail dots are actively fading out (60 fps during fade, 10 fps on idle scans, 0 fps when disconnected).
+- **Live view transforms:** Because `web/touch.js` indexes background bins by raw lidar angle, rotating, mirroring, or zooming in the UI does not trigger an unnecessary 2-second re-learn.
+- **Potential future improvements (not yet implemented):**
+  - 4-corner perspective calibration to map wall millimetres directly to projector/screen pixels.
+  - Forwarding detected touches via OSC or WebSocket to TouchDesigner or Three.js installations.
+
+---
+
+## 11. Additional documentation
+
+- [AGENTS.md](AGENTS.md) — Architecture rules, coding conventions, hard constraints, and AI agent guidelines.
+- [DESIGN.md](DESIGN.md) — Visual design system, colour tokens, interaction patterns, accessibility, and engineering trade-offs.
