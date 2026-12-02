@@ -11,6 +11,7 @@ def node(start, quality, angle, dist):
 
 assert parse_node(node(True, 47, 123.5, 1234.25)) == (True, 47, 123.5, 1234.25)
 assert parse_node(node(False, 10, 359.0, 12000)) == (False, 10, 359.0, 12000)
+assert parse_node(node(False, 0, 0.0, 0.0)) == (False, 0, 0.0, 0.0)
 bad = bytearray(node(False, 10, 10, 10)); bad[1] &= 0xFE
 assert parse_node(bytes(bad)) is None, 'check bit missing'
 assert parse_node(bytes([0b11, 1, 0, 0, 0])) is None, 'S and !S both set'

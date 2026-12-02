@@ -26,7 +26,18 @@ const { touches } = det.update(angles, hand);
 assert.equal(touches.length, 1);
 assert.ok(touches[0].y > 1150 && touches[0].y < 1220 && touches[0].x > 80 && touches[0].x < 160, JSON.stringify(touches[0]));
 
+// mirroring after learning keeps the learned background valid and flips touch x
+const mirrored = det.update(angles, hand, { mirror: true });
+assert.equal(mirrored.touches.length, 1);
+assert.ok(mirrored.touches[0].x < -80 && mirrored.touches[0].x > -160, 'mirroring flips detected touch x');
+
+// edge angles (negative or >= 360°) wrap safely into 0..359 bins
+const edgeDet = createDetector({ learnRevs: 1 });
+edgeDet.update([-0.5, 360], [2000, 2000]);
+assert.equal(edgeDet.update([-0.5, 360], [2000, 2000]).touches.length, 0);
+
 // two hands far apart are two touches; one stray point is noise
+assert.equal(cluster([]).length, 0);
 assert.equal(cluster([{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 900, y: 0 }, { x: 920, y: 5 }, { x: 3000, y: 0 }]).length, 2);
 // a point that bridges two groups merges them
 assert.equal(cluster([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 50, y: 0 }]).length, 1);

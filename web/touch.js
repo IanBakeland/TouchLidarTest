@@ -35,7 +35,8 @@ export function createDetector(opts = {}) {
     update(angles, dists, view = {}) {
       const points = [];
       for (let i = 0; i < angles.length; i++) {
-        const bin = Math.floor(angles[i]) % 360, d = dists[i];
+        // Wrap any angle (including 360° or negative values) safely into 0..359.
+        const bin = ((Math.floor(angles[i]) % 360) + 360) % 360, d = dists[i];
         // While learning, record the closest distance per degree (conservative: noise makes the wall look nearer, avoiding false touches).
         if (left > 0) base[bin] = Math.min(base[bin], d);
         const p = toWall(angles[i], d, view.rotate, view.mirror);
