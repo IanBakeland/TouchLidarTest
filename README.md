@@ -37,14 +37,54 @@ Open http://localhost:8010 (`--port` to change it). If the lidar is unplugged, t
 
 ## Controls
 
+You can use the on-screen toolbar at the bottom of the page, or the keyboard shortcuts:
+
 | Key | Action |
 |---|---|
 | B | learn the empty wall again (keep hands away) |
 | ← → | rotate the scan (Shift: 10°), when the triangle doesn't point exactly down |
 | M | mirror left/right, when the lidar is mounted the other way round |
 | + − | zoom |
+| H | hide or show the on-screen controls |
 
-The page remembers rotate, mirror and zoom in this browser.
+The page remembers rotate, mirror, zoom and control visibility in this browser.
+
+## Why Python & how the bridge works
+
+```
+RPLIDAR C1 (USB serial, 460800 baud)
+  → bridge/lidar.py   reads 5-byte packets, groups them into 360° revolutions
+  → bridge/server.py  serves web/ and streams each revolution on /scan (SSE)
+  → web/app.js        receives the stream, runs web/touch.js, draws the canvas
+```
+
+### Why Python?
+
+- **Browsers cannot directly open `/dev/cu.usbserial-*` reliably** across macOS/Safari/Firefox without extra permissions or browser-specific APIs.
+- **Zero dependencies:** Python 3's standard library already includes `termios` (serial port configuration) and `http.server` (web server + streaming), so nothing needs to be installed with `pip` or `npm`.
+- **Thin bridge only:** Python does no touch detection or geometry. It just forwards raw `(angle, distance)` scans to the browser, where `web/touch.js` does all the detection so you can rotate, mirror and relearn live.
+
+### `bridge/lidar.py` — talking to the lidar
+
+1. `find_port()` looks in `/dev` for the lidar's USB–UART adapter (`cu.usbserial*` / `cu.SLAB_USBtoUART*` on macOS, `ttyUSB*` on Linux).
+2. `Lidar` opens the serial port in raw binary mode at **460800 baud** using `termios` (the same job `pyserial` normally does).
+3. To start scanning, it sends Slamtec's standard scan command (`A5 20`). The lidar responds with a 7-byte header (`A5 5A …`) and then streams **5-byte measurement nodes** continuously.
+4. `parse_node()` validates each node's check bits and unpacks the angle (degrees) and distance (mm). If the byte stream is out of sync, `scans()` slides forward 1 byte until valid packets line up again.
+5. Whenever the lidar's start-of-revolution bit flips, `scans()` yields the completed 360° list of `(angle, mm)` points (~400–500 points, ~10 times per second), dropping `0 mm` (no reflection) readings.
+
+### `bridge/server.py` — streaming to the browser
+
+1. A background thread runs `read_lidar()` (or `read_fake()` with `--fake`) in an infinite loop. If the lidar is missing or unplugged, it publishes an error message and retries every 2 seconds so replugging recovers automatically.
+2. Each new revolution is stored in `latest` and broadcast via a `threading.Condition` (`publish()`), waking up all connected browser tabs at once.
+3. The HTTP server serves the static files in `web/` and turns `/scan` into a **Server-Sent Events (SSE)** stream (`Content-Type: text/event-stream`). Each revolution is sent as one compact JSON line (`data: {"a":[...],"d":[...]}\n\n`), which `web/app.js` consumes with `new EventSource('/scan')`.
+
+### Why `--fake` exists
+
+Running `python3 bridge/server.py --fake` replaces `read_lidar()` with `read_fake()` so you can develop and test without having the lidar plugged in or mounted on a wall:
+
+- **No hardware setup needed:** You can work on the web UI, controls, and touch detection from any desk without mounting the sensor or waving your hand in front of a wall.
+- **Tests the exact same pipeline:** `read_fake()` streams the same `{"a": [...], "d": [...]}` JSON over `/scan` at 10 Hz as the real lidar, so `web/app.js` and `web/touch.js` behave identically.
+- **Repeatable, realistic test scene:** It simulates a 3 m wide wall, a floor 2.2 m below, a few mm of sensor jitter, a 4-second empty start (so the page can learn the empty wall), and an 80 mm "hand" tracing a figure eight that occasionally lifts off — ideal for checking learning, clustering, trails, rotation, mirroring, and zoom.
 
 ## Files
 
