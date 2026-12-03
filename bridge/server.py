@@ -1,7 +1,7 @@
 """Serves web/ and streams every lidar revolution to the page as Server-Sent Events (/scan).
 
   python3 bridge/server.py            real lidar (auto-detects /dev/cu.usbserial-*)
-  python3 bridge/server.py --fake     simulated wall + one moving hand, no hardware needed
+  python3 bridge/server.py --fake     simulated wall + moving hand that also pauses on 4 corners, no hardware
 
 Only reads the sensor; all touch detection happens in the page (web/touch.js), so it can be tuned live.
 """
@@ -70,21 +70,40 @@ def _fake_room_rays():
     return rays
 
 
+# Where the fake hand pauses, clockwise from top left, so projection calibration can be tried without hardware.
+FAKE_CORNERS = [(-400, 900), (400, 900), (400, 1300), (-400, 1300)]
+
+
+def fake_hand(t):
+    """Fake hand centre in wall mm at t seconds after start, or None when lifted off the wall.
+
+    0-4 s empty (the page learns the wall), then a 24 s loop: 16 s drawing a figure eight
+    (x -700..700, y 700..1500), then each corner held 1.4 s with 0.6 s lifted in between.
+    The figure eight reaches past the corners' image, so a calibrated zone visibly cuts it off.
+    """
+    if t < 4:
+        return None
+    phase = (t - 4) % 24
+    if phase < 16:
+        return 700 * math.sin(t * 0.7), 1100 + 400 * math.sin(t * 1.4)   # never still long enough to calibrate on
+    corner, rest = divmod(phase - 16, 2)
+    return FAKE_CORNERS[int(corner)] if rest < 1.4 else None
+
+
 def read_fake():
-    """A 3 m wide wall, floor 2.2 m below the lidar, and a hand drawing a slow figure eight on it."""
+    """A 3 m wide wall, floor 2.2 m below the lidar, and the hand from fake_hand() on it."""
     rays = _fake_room_rays()
     angles = [ang for _, ang, _, _, _ in rays]
     t0 = time.monotonic()
     while True:
         t = time.monotonic()
-        # Lissajous figure-eight path in wall coordinates (mm): x in [-700, 700], y in [700, 1500].
-        fx, fy = 700 * math.sin(t * 0.7), 1100 + 400 * math.sin(t * 1.4)
-        touching = t - t0 > 4 and math.sin(t * 0.35) > -0.3       # empty during startup learning; lifts off now and then
+        hand = fake_hand(t - t0)
+        fx, fy = hand or (0, 0)
         tick = int(t * 10)
         d = []
         for i, _, s, c, wall_r in rays:
             r = wall_r
-            if touching:                                          # a hand, as an 80 mm disc (radius 40 mm) in the scan plane
+            if hand:                                              # a hand, as an 80 mm disc (radius 40 mm) in the scan plane
                 t_hit = fx * s + fy * c                           # dot product: distance along this ray to the hand's centre
                 # Check if the ray passes within 40 mm of the hand's centre and hits it before the wall.
                 if 0 < t_hit < r and (fx - t_hit * s) ** 2 + (fy - t_hit * c) ** 2 < 40 ** 2:
