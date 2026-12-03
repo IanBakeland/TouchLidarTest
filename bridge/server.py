@@ -54,13 +54,13 @@ def read_lidar(port):
 
 
 def _fake_room_rays():
-    """Precompute the 400 fixed ray directions and empty-room wall distances once."""
+    """Precompute the 400 fixed ray directions and empty-room wall distances once so read_fake() skips 800 trig calls per scan."""
     rays = []
     for i in range(400):
         ang = i * 0.9
         th = math.radians(ang)
         s, c = math.sin(th), math.cos(th)
-        # Ray-cast from the lidar (0, 0) to the rectangular room boundary; pick the closest surface hit.
+        # Ray-cast from the lidar (0, 0) to each wall; threshold 0.01 avoids dividing by zero on parallel rays.
         r = min([v for v in (2200 / c if c > 0.01 else 0,         # floor
                              1500 / s if s > 0.01 else 0,         # right side wall
                              -1500 / s if s < -0.01 else 0,       # left side wall
@@ -95,7 +95,8 @@ def read_fake():
 
 
 class BridgeServer(ThreadingHTTPServer):
-    # Allow Ctrl+C to exit cleanly even while long-lived /scan SSE streams are open.
+    # daemon_threads lets Ctrl+C exit immediately even with open /scan streams;
+    # allow_reuse_address prevents "Address already in use" errors on quick restarts.
     daemon_threads = True
     allow_reuse_address = True
 
@@ -118,7 +119,8 @@ class Handler(SimpleHTTPRequestHandler):
         seen = 0
         try:
             while True:
-                # Sleep until a newer scan arrives; send an SSE comment on timeout to keep the connection alive.
+                # Wait for a new scan; on 5 s timeout send an SSE comment (`: keepalive`) instead of
+                # re-sending old data or `null`, keeping the connection open without faking a scan event.
                 with changed:
                     updated = changed.wait_for(lambda: latest['seq'] != seen, timeout=5)
                     seen, payload = latest['seq'], latest['payload']

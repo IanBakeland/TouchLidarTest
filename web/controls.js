@@ -13,7 +13,8 @@ export function bindControls({ toolbar, toggleUi, rotVal, onAction }) {
   });
   toggleUi.addEventListener('click', () => onAction('toggle-ui', false));
 
-  // Roving-tabindex fallback when native `focusgroup` is not supported.
+  // Only install manual roving-tabindex when the browser lacks native `focusgroup="toolbar wrap"`,
+  // so keyboard users always get a single Tab stop and arrow-key navigation across toolbar buttons.
   if (!('focusGroup' in HTMLElement.prototype)) {
     const items = [...toolbar.querySelectorAll('button')];
     items.forEach((b, i) => (b.tabIndex = i ? -1 : 0));
@@ -46,6 +47,8 @@ export function bindControls({ toolbar, toggleUi, rotVal, onAction }) {
     else if (k === '-') onAction('zoom-out', false);
   });
 
+  // Sync ARIA attributes and labels in one place; style.css reads aria-pressed / aria-expanded directly
+  // so visual state and screen-reader state can never drift out of sync.
   function sync(view, learning) {
     rotVal.textContent = `${view.rotate}°`;
     mirrorBtn.setAttribute('aria-pressed', String(view.mirror));

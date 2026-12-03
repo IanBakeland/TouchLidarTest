@@ -7,7 +7,8 @@ const STORAGE_KEY = 'touchLidarView';
 const view = { rotate: 0, mirror: false, width: 3000, hideControls: false };   // width: mm of wall across the screen
 
 function loadView() {
-  // Wrapped in try/catch and validated so blocked or corrupted storage never breaks the page.
+  // Wrapped in try/catch and type/range-validated so blocked storage or corrupted values (e.g. width: 0 or NaN)
+  // cannot break canvas scaling or crash startup.
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
     if (!saved || typeof saved !== 'object') return;
@@ -41,8 +42,8 @@ let frame = null, source = '', rafId = 0;
 const trail = [], revs = [];
 
 // ─── On-demand render scheduling ─────────────────────────────────────────────
-// Redraws when a scan arrives, the viewport resizes, or a control changes, and
-// only keeps animating at 60 fps while touch trail dots are actively fading out.
+// Coalesces rapid events (scan + resize + control click) into at most one repaint per display refresh,
+// and stops animating between 10 Hz scans once all touch trail dots have finished fading out.
 function scheduleDraw() {
   if (rafId) return;
   rafId = requestAnimationFrame(now => {

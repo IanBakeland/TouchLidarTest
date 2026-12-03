@@ -99,6 +99,7 @@ canvas { display: block; width: 100vw; height: 100vh; }
   padding: 2px 4px;
 }
 
+/* Fixed width + tabular numerals prevent the toolbar from jittering as angle digits change (9° -> 10° -> 100°) */
 .readout {
   min-inline-size: 36px;
   text-align: center;
@@ -132,6 +133,7 @@ canvas { display: block; width: 100vw; height: 100vh; }
   outline-offset: 2px;
 }
 
+/* Gate hover styles so touchscreens do not get stuck in a hovered appearance after tapping */
 @media (hover: hover) {
   #toolbar button:hover:not([aria-pressed="true"]), #toggle-ui:hover {
     background: var(--surface-hover);
@@ -144,18 +146,21 @@ canvas { display: block; width: 100vw; height: 100vh; }
   }
 }
 
+/* Respect the user's OS-level reduced motion preference */
 @media (prefers-reduced-motion: no-preference) {
   #toolbar button, #toggle-ui {
     transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease;
   }
 }
 
+/* Enlarge tap targets on touch devices while keeping desktop controls compact */
 @media (pointer: coarse) {
   #toolbar button, #toggle-ui {
     min-inline-size: 40px; min-block-size: 40px;
   }
 }
 
+/* Map toggled state and focus rings to OS system colours in High Contrast / forced-colors mode */
 @media (forced-colors: active) {
   #toolbar button[aria-pressed="true"] {
     background: Highlight;

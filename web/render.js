@@ -4,6 +4,7 @@
 
 const TRAIL_MS = 1200;
 
+// Theme values (colours + font) are passed in once at init so draw() never calls getComputedStyle() per frame.
 export function createRenderer(canvas, theme) {
   const g = canvas.getContext('2d');
   const labelFont = `12px ${theme.font}`;
@@ -27,7 +28,7 @@ export function createRenderer(canvas, theme) {
     const px = p => [ox + p.x * s, oy + p.y * s];   // wall coordinates (mm) -> canvas (px)
     g.clearRect(0, 0, W, H);
 
-    // 50 cm (500 mm) wall grid + small square marking the lidar at the top centre.
+    // 50 cm (500 mm) wall grid anchored to the lidar centre (ox % step keeps a vertical line through x = 0).
     g.strokeStyle = 'rgba(236,230,211,0.06)';
     g.lineWidth = 1;
     const step = 500 * s;

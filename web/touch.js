@@ -20,9 +20,12 @@ export function toWall(angle, dist, rotate = 0, mirror = false) {
   return { x: dist * Math.sin(t), y: dist * Math.cos(t) };
 }
 
+// Stateful detector that learns the empty wall and classifies each new revolution into background vs. touches.
+// Background bins are indexed by raw lidar angle (not rotated wall coordinates) so software rotate/mirror/zoom
+// can be adjusted live without invalidating the learned background.
 export function createDetector(opts = {}) {
   const o = { ...DEFAULTS, ...opts };
-  // One background distance per 1° angle bin; starts at Infinity so Math.min keeps the nearest obstacle seen.
+  // Fixed 360-slot buffer (1° per bin); starts at Infinity so Math.min records the closest obstacle seen.
   const base = new Float32Array(360);
   let left = 0;                                                     // revolutions remaining in the learning phase
   const learn = () => { base.fill(Infinity); left = o.learnRevs; };

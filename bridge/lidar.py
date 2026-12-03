@@ -29,18 +29,22 @@ def parse_node(b):
 
 
 class Lidar:
+    """Minimal RPLIDAR C1 serial driver built on raw POSIX termios so no pyserial install is needed."""
+
     def __init__(self, port):
-        # Open serial port non-blocking without making it the controlling terminal, then configure raw 8N1 mode via termios.
+        # O_NOCTTY prevents the serial port from becoming our controlling terminal (which could send SIGHUP on unplug).
+        # O_NONBLOCK ensures open() and read() never hang indefinitely if the hardware stalls.
         self.fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         try:
             a = termios.tcgetattr(self.fd)
-            a[0] = a[1] = a[3] = 0                                  # raw: no input/output/local processing
-            a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL     # 8-bit chars, enable receiver, ignore modem control lines
-            a[4] = a[5] = BAUD                                      # macOS accepts the plain number
-            a[6][termios.VMIN] = 0                                  # return immediately on read; _read() handles timeouts via select
+            a[0] = a[1] = a[3] = 0                                  # raw mode: disable line editing, echo, and newline translation
+            a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL     # 8-bit bytes, enable receiver, ignore modem carrier lines
+            a[4] = a[5] = BAUD                                      # macOS termios accepts raw integer baud rates directly
+            a[6][termios.VMIN] = 0                                  # non-blocking reads; _read() enforces timeouts via select()
             a[6][termios.VTIME] = 0
             termios.tcsetattr(self.fd, termios.TCSANOW, a)
         except (OSError, termios.error) as e:
+            # Close the file descriptor before re-raising so failed opens never leak OS handles.
             os.close(self.fd)
             raise OSError(f'failed to configure serial port: {e}') from e
         self.buf = b''
@@ -56,7 +60,8 @@ class Lidar:
         os.write(self.fd, bytes([0xA5, cmd]))
 
     def _read(self, n, timeout=1.0):
-        # Accumulate incoming bytes into self.buf until we have n bytes or the monotonic deadline passes.
+        # Use select() + monotonic clock so timeouts stay accurate even if the system clock adjusts,
+        # and bail immediately on EOF (empty read) instead of spinning at 100% CPU when unplugged.
         end = time.monotonic() + timeout
         while len(self.buf) < n and time.monotonic() < end:
             if select.select([self.fd], [], [], 0.05)[0]:
@@ -68,7 +73,8 @@ class Lidar:
         return out
 
     def _request(self, cmd, n):
-        # Stop any ongoing scan and discard stale bytes so the next response starts cleanly.
+        # Stop any ongoing scan, wait 50 ms for in-flight bytes to finish arriving, then flush the OS buffer
+        # so the descriptor for our new command is guaranteed to be at byte 0.
         self._send(STOP)
         time.sleep(0.05)
         termios.tcflush(self.fd, termios.TCIOFLUSH)
