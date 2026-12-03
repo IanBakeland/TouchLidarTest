@@ -5,6 +5,8 @@
 export function bindControls({ toolbar, toggleUi, rotVal, onAction }) {
   const mirrorBtn = toolbar.querySelector('[data-act="mirror"]');
   const learnBtn = toolbar.querySelector('[data-act="learn"]');
+  const calibrateBtn = toolbar.querySelector('[data-act="calibrate"]');
+  const projectionBtn = toolbar.querySelector('[data-act="projection"]');
   const toggleLabel = toggleUi.querySelector('span');
 
   toolbar.addEventListener('click', e => {
@@ -41,6 +43,9 @@ export function bindControls({ toolbar, toggleUi, rotVal, onAction }) {
     // Let ArrowLeft/ArrowRight navigate toolbar buttons when focus is inside the toolbar.
     if ((k === 'arrowleft' || k === 'arrowright') && e.target.closest('#toolbar')) return;
     if (k === 'b') onAction('learn', false);
+    else if (k === 'c') onAction('calibrate', false);
+    else if (k === 'p') onAction('projection', false);
+    else if (k === 'escape') onAction('cancel', false);
     else if (k === 'h') onAction('toggle-ui', false);
     else if (k === 'arrowleft') onAction('rot-left', e.shiftKey);
     else if (k === 'arrowright') onAction('rot-right', e.shiftKey);
@@ -51,10 +56,12 @@ export function bindControls({ toolbar, toggleUi, rotVal, onAction }) {
 
   // Sync ARIA attributes and labels in one place; style.css reads aria-pressed / aria-expanded directly
   // so visual state and screen-reader state can never drift out of sync.
-  function sync(view, learning) {
+  function sync(view, learning, calibrating) {
     rotVal.textContent = `${view.rotate}°`;
     mirrorBtn.setAttribute('aria-pressed', String(view.mirror));
     learnBtn.dataset.learning = String(learning);
+    calibrateBtn.setAttribute('aria-pressed', String(calibrating));
+    projectionBtn.setAttribute('aria-pressed', String(view.projection));
     toolbar.hidden = view.hideControls;
     toggleUi.setAttribute('aria-expanded', String(!view.hideControls));
     toggleLabel.textContent = view.hideControls ? 'Controls' : 'Hide';

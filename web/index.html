@@ -26,6 +26,26 @@
 
       <span role="separator" aria-orientation="vertical"></span>
 
+      <div role="group" aria-label="Projection">
+        <button type="button" data-act="calibrate" aria-pressed="false" title="Calibrate the projection: touch the 4 targets (C · Esc cancels)">
+          <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+            <circle cx="8" cy="8" r="3.5"/>
+            <path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3"/>
+          </svg>
+          <span>Calibrate</span>
+          <kbd>C</kbd>
+        </button>
+        <button type="button" data-act="projection" aria-pressed="false" title="Only accept touches on the projected image and draw them on it (P)">
+          <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+            <path d="M2.5 3.5h11l-1.5 9h-8z"/>
+          </svg>
+          <span>Projection</span>
+          <kbd>P</kbd>
+        </button>
+      </div>
+
+      <span role="separator" aria-orientation="vertical"></span>
+
       <div role="group" aria-label="Rotation">
         <button type="button" data-act="rot-left" aria-label="Rotate left (Shift for 10°)" title="Rotate left (← · Shift: 10°)">
           <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
