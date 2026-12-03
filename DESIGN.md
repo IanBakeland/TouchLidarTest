@@ -33,7 +33,8 @@ A 2D lidar measures distance around one 360° plane. Mounted flat against the wa
    - *Learn the empty wall:* Over `learnRevs` (20 revolutions, ~2 s), store the **nearest** distance seen per 1° bin (`Float32Array(360)`).
    - *Foreground filter:* A point at least `margin` (60 mm) closer than its bin's learned distance, and below the lidar (`y > 0`), is flagged as foreground (`p.fg = true`).
    - *Cluster:* Single-link grouping merges foreground points within `join` (60 mm) of each other; groups smaller than `minPoints` (2) are discarded as noise. Each surviving group's average `(x, y)` is a touch.
-4. **Render (`web/render.js`):** Draws the wall on a HiDPI 2D canvas with on-demand `requestAnimationFrame` scheduling (idling between 10 Hz scans when no trail is fading, animating smoothly at 60 fps while trails fade).
+4. **Projection zone (`web/touch.js`, optional):** `createCalibrator()` collects 4 corners (one touch held still for `holdRevs`, then released). `calibrate()` checks they form a convex, non-degenerate quad (cross product ≥ `minCornerGap²` at every corner) and solves the homography to the `TARGETS`. With a zone, each touch gets a `screen` position (0..1) and touches outside 0..1 are dropped. Corners are stored in the raw lidar frame (`toRaw`) so rotate/mirror stay free.
+5. **Render (`web/render.js`):** Draws the wall on a HiDPI 2D canvas with on-demand `requestAnimationFrame` scheduling (idling between 10 Hz scans when no trail is fading, animating smoothly at 60 fps while trails fade).
 
 ## 4. Visual design system
 
@@ -41,7 +42,7 @@ A 2D lidar measures distance around one 360° plane. Mounted flat against the wa
 
 - **Signal over chrome:** The raw lidar scan and detected touches are always the primary visual elements. UI controls sit at the edges and can be collapsed to a single quiet button.
 - **High-contrast instrument palette:** Warm off-black canvas with warm ivory ink avoids harsh pure-white glare in dimly lit exhibition spaces.
-- **One accent colour with clear meaning:** Vermilion red (`--touch`) is reserved strictly for active touches, trails, active learning emphasis, and connection errors.
+- **One accent colour with clear meaning:** Vermilion red (`--touch`) is reserved strictly for active touches, trails, active learning emphasis, the calibration target to touch now, and connection errors.
 
 ### Colour palette (`:root` tokens in `web/style.css`)
 
@@ -50,7 +51,7 @@ A 2D lidar measures distance around one 360° plane. Mounted flat against the wa
 | `--bg` | `#0b0b0a` | Page and canvas background |
 | `--ink` | `#ece6d3` | Foreground scan points, lidar marker, primary text, active toggle fill |
 | `--dim` | `#6f6b62` | Learned background points, secondary labels, `<kbd>` hints, hidden toggle text |
-| `--touch` | `#e0523a` | Touch rings, fading trails, error status text, active Learn button border |
+| `--touch` | `#e0523a` | Touch rings, fading trails, current calibration target, error status text, active Learn button border |
 | `--surface` | `rgba(20, 19, 17, 0.84)` | Translucent frosted HUD toolbar and toggle button background |
 | `--surface-hover` | `rgba(236, 230, 211, 0.1)` | Subtle hover fill on toolbar buttons |
 | `--border` | `rgba(236, 230, 211, 0.14)` | Hairline borders, group separators, `<kbd>` outlines |
@@ -80,11 +81,18 @@ Canvas grid lines use `rgba(236, 230, 211, 0.06)` (1 px) so the 50 cm reference 
 
 ### Collapsible HUD toolbar (`#toolbar` + `#toggle-ui`)
 
-- **Structure:** Grouped instrument dock with `10px` radius, `backdrop-filter: blur(12px)`, and vertical `role="separator"` dividers separating four logical groups: **Background** (`Learn`), **Rotation** (`↺`, angle readout, `↻`), **Orientation** (`Mirror`), and **Zoom** (`−`, `+`).
-- **Parity between pointer and keyboard:** Every control works both via click and keyboard (`B`, `←`/`→` with `Shift` for 10°, `M`, `+`/`−`, `H`).
+- **Structure:** Grouped instrument dock with `10px` radius, `backdrop-filter: blur(12px)`, and vertical `role="separator"` dividers separating five logical groups: **Background** (`Learn`), **Projection** (`Calibrate`, `Projection`), **Rotation** (`↺`, angle readout, `↻`), **Orientation** (`Mirror`), and **Zoom** (`−`, `+`).
+- **Parity between pointer and keyboard:** Every control works both via click and keyboard (`B`, `C`, `P`, `Esc`, `←`/`→` with `Shift` for 10°, `M`, `+`/`−`, `H`). Shortcuts ignore Cmd/Ctrl/Alt combinations so browser shortcuts keep working.
 - **Live view adjustments:** Rotating, mirroring, and zooming update the view immediately without forcing a 2-second background re-learn, because background bins are stored in raw lidar angles.
-- **Toggle states:** `Mirror` drives its inverted high-contrast active appearance directly from `[aria-pressed="true"]` so visual and accessible state cannot diverge. `Learn` highlights its border/text in `--touch` via `[data-learning="true"]` while learning is active.
+- **Toggle states:** `Mirror`, `Calibrate` (while calibrating) and `Projection` drive its inverted high-contrast active appearance directly from `[aria-pressed="true"]` so visual and accessible state cannot diverge. `Learn` highlights its border/text in `--touch` via `[data-learning="true"]` while learning is active.
 - **Hide/show:** Clicking `Hide` (or pressing `H`) sets `hidden` on `#toolbar`, flips `#toggle-ui` to `aria-expanded="false"` with `opacity: 0.65`, and persists `hideControls` in `localStorage`.
+
+### Projection calibration & projection view
+
+- **Targets:** four crosshairs with a 20 px ring, 10% in from each screen corner (`TARGETS`), so they are easy to reach and always inside the image. Done = ivory dot, current = `--touch`, waiting = `--dim`.
+- **Hold feedback:** a 5 px arc around the current target fills clockwise from 12 o'clock while the hand is held still. Lifting or moving resets it, which makes clear that the target must be held still.
+- **Instruction text** in `#center`: `touch target n of 4 and hold still · Esc cancels`, prefixed with the reason after a failed attempt.
+- **Projection view:** no grid or lidar marker (the projected image *is* the reference). Dots, trails and rings use the same styles as the wall view, mapped to full-screen pixels. The status bar ends in `· projection`.
 
 ### Animation guidelines
 
@@ -100,6 +108,7 @@ Canvas grid lines use `rgba(236, 230, 211, 0.06)` (1 px) so the 50 cm reference 
 
 ## 6. Key engineering decisions & known limits
 
+- **4-corner homography over a measured rectangle:** handles a keystoned/tilted projector and needs no tape measure; corners are validated so a mis-tap cannot produce a silently wrong mapping.
 - **Detection in JS, not Python:** Enables live tuning and Node unit tests while keeping the Python bridge a dumb pipe.
 - **Nearest-per-bin background (not average):** Sensor noise skews the learned wall slightly nearer, which reduces false-positive touches.
 - **Zero dependencies:** Runs on any exhibition macOS/Linux machine with stock Python 3 and a browser.
