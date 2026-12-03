@@ -77,13 +77,15 @@ FAKE_CORNERS = [(-400, 900), (400, 900), (400, 1300), (-400, 1300)]
 def fake_hand(t):
     """Fake hand centre in wall mm at t seconds after start, or None when lifted off the wall.
 
-    0-4 s empty (the page learns the wall), then a 24 s loop: 16 s drawing a figure eight
-    (x -700..700, y 700..1500), then each corner held 1.4 s with 0.6 s lifted in between.
-    The figure eight reaches past the corners' image, so a calibrated zone visibly cuts it off.
+    A 28 s loop: 4 s empty (time for the page to learn the wall, also after a reload or Learn),
+    16 s drawing a figure eight (x -700..700, y 700..1500), then each corner held 1.4 s with
+    0.6 s lifted in between. The figure eight reaches past the image those corners calibrate,
+    so a calibrated zone visibly cuts it off.
     """
-    if t < 4:
+    phase = t % 28
+    if phase < 4:
         return None
-    phase = (t - 4) % 24
+    phase -= 4
     if phase < 16:
         return 700 * math.sin(t * 0.7), 1100 + 400 * math.sin(t * 1.4)   # never still long enough to calibrate on
     corner, rest = divmod(phase - 16, 2)
