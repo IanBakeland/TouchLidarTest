@@ -35,6 +35,8 @@ export function bindControls({ toolbar, toggleUi, rotVal, onAction }) {
   }
 
   addEventListener('keydown', e => {
+    // Leave browser/OS shortcuts alone (Cmd+M, Ctrl+−, …); Shift stays allowed for 10° rotation steps.
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();
     // Let ArrowLeft/ArrowRight navigate toolbar buttons when focus is inside the toolbar.
     if ((k === 'arrowleft' || k === 'arrowright') && e.target.closest('#toolbar')) return;
